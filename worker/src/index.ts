@@ -74,7 +74,12 @@ export default {
         method: 'POST',
         body: JSON.stringify({ version: env.REPLICATE_MODEL_VERSION, input: { [env.INPUT_TARGET_KEY]: uris[0], [env.INPUT_SWAP_KEY]: uris[1] } }),
       });
-      if (!r.ok) return json(env, { error: 'internal' }, 502);
+      if (!r.ok) {
+        // TEMPORARY debug: expose Replicate status and message (remove once everything works)
+        const detail = (await r.text().catch(() => '')).slice(0, 400);
+        console.error('replicate_error', r.status, detail);
+        return json(env, { error: 'internal', replicate_status: r.status, detail }, 502);
+      }
       const p: any = await r.json();
       return json(env, { job_id: p.id });
     }
