@@ -1,0 +1,10 @@
+name = 'faceswap-proxy'
+main = 'src/index.ts'
+compatibility_date = '2024-11-01'
+
+[vars]
+ALLOWED_ORIGIN = 'https://slochenskiy22.github.io'
+REPLICATE_MODEL_VERSION = ''   # version hash of a face-swap model on Replicate
+INPUT_TARGET_KEY = 'input_image' # input field for the photo; depends on the model
+INPUT_SWAP_KEY = 'swap_image'    # input field for the donor face; depends on the model
+# Secret: npx wrangler secret put REPLICATE_API_TOKEN
