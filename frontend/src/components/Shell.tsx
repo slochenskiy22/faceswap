@@ -18,7 +18,11 @@ function Inner({ children }: { children: ReactNode }) {
   return (
     <>
       <header className='flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-800'>
-        <Link href='/' className='font-bold'>FaceSwap</Link>
+        <nav className='flex items-center gap-4'>
+          <Link href='/' className='font-bold'>FaceSwap</Link>
+          <Link href='/editor' className='text-sm hover:text-indigo-600'>{t('tab_photo')}</Link>
+          <Link href='/video' className='text-sm hover:text-indigo-600'>{t('tab_video')}</Link>
+        </nav>
         <div className='flex gap-2 text-sm'>
           <button onClick={() => setLang(lang === 'ru' ? 'en' : 'ru')} className='rounded border px-2 py-1'>{lang === 'ru' ? 'EN' : 'RU'}</button>
           <button onClick={toggle} className='rounded border px-2 py-1' aria-label='theme'>{dark ? '☀️' : '🌙'}</button>

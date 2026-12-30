@@ -4,9 +4,14 @@ export interface Env {
 }
 
 const MAX = 10 * 1024 * 1024;
-const RL_MAX = 6; // swaps per minute per IP (best effort, per instance)
+const VMAX = 30 * 1024 * 1024;
+const RL_MAX = 6; // requests per minute per IP (best effort, per instance)
 const hits = new Map<string, number[]>();
 const API = 'https://api.wavespeed.ai/api/v3';
+const EXT: Record<string, string> = {
+  'image/png': 'png', 'image/webp': 'webp', 'image/jpeg': 'jpg',
+  'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm',
+};
 
 const cors = (env: Env) => ({
   'Access-Control-Allow-Origin': env.ALLOWED_ORIGIN,
@@ -18,11 +23,17 @@ const cors = (env: Env) => ({
 const json = (env: Env, body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...cors(env), 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 
-// Check real image type by magic bytes, not by the client-supplied MIME
+// Check real file type by magic bytes, not by the client-supplied MIME
 function mimeOf(b: Uint8Array): string | null {
   if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
   if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'image/png';
   if (b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return 'image/webp';
+  return null;
+}
+
+function videoMimeOf(b: Uint8Array): string | null {
+  if (b[4] === 0x66 && b[5] === 0x74 && b[6] === 0x79 && b[7] === 0x70) return b[8] === 0x71 && b[9] === 0x74 ? 'video/quicktime' : 'video/mp4';
+  if (b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) return 'video/webm';
   return null;
 }
 
@@ -40,12 +51,12 @@ const ws = (env: Env, path: string, init: RequestInit = {}) =>
     headers: { Authorization: `Bearer ${env.WAVESPEED_API_KEY}`, ...((init.headers as Record<string, string>) || {}) },
   });
 
-// Upload image bytes to WaveSpeed storage and return a download URL
-async function upload(env: Env, b: Uint8Array, mime: string): Promise<{ url?: string; status?: number; detail?: string }> {
-  const ext = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg';
+// Upload bytes to WaveSpeed storage and return a download URL
+async function upload(env: Env, b: Uint8Array | Blob, mime: string): Promise<{ url?: string; status?: number; detail?: string }> {
+  const ext = EXT[mime] || 'bin';
   const r = await ws(env, `/media/upload/binary?ext=${ext}`, {
     method: 'POST',
-    headers: { 'Content-Type': mime, file: `image.${ext}` },
+    headers: { 'Content-Type': mime, file: `upload.${ext}` },
     body: b,
   });
   const text = await r.text().catch(() => '');
@@ -55,6 +66,25 @@ async function upload(env: Env, b: Uint8Array, mime: string): Promise<{ url?: st
   const url = j?.data?.download_url ?? j?.download_url;
   if (typeof url !== 'string') return { status: r.status, detail: text.slice(0, 400) };
   return { url };
+}
+
+// Submit a prediction and return the job response (TEMPORARY debug details on errors)
+async function submit(env: Env, model: string, input: Record<string, unknown>): Promise<Response> {
+  const r = await ws(env, `/${model}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  const text = await r.text().catch(() => '');
+  if (!r.ok) {
+    console.error('wavespeed_error', r.status, text.slice(0, 400));
+    return json(env, { error: 'internal', stage: 'submit', wavespeed_status: r.status, detail: text.slice(0, 400) }, 502);
+  }
+  let p: any = {};
+  try { p = JSON.parse(text); } catch { /* ignore */ }
+  const task = p.data ?? p;
+  if (!task.id) return json(env, { error: 'internal', stage: 'submit', detail: text.slice(0, 400) }, 502);
+  return json(env, { job_id: task.id });
 }
 
 export default {
@@ -80,30 +110,42 @@ export default {
         if (!m) return json(env, { error: 'bad_format' }, 415);
         const up = await upload(env, b, m);
         if (!up.url) {
-          // TEMPORARY debug: remove once everything works
           console.error('wavespeed_upload_error', up.status, up.detail);
           return json(env, { error: 'internal', stage: 'upload', wavespeed_status: up.status, detail: up.detail }, 502);
         }
         urls.push(up.url);
       }
-
       // photo = image to edit, donor = face that is placed onto it
-      const r = await ws(env, '/wavespeed-ai/image-face-swap', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ image: urls[0], face_image: urls[1], target_index: 0, target_gender: 'all', output_format: 'jpeg' }),
-      });
-      const text = await r.text().catch(() => '');
-      if (!r.ok) {
-        // TEMPORARY debug: remove once everything works
-        console.error('wavespeed_error', r.status, text.slice(0, 400));
-        return json(env, { error: 'internal', stage: 'submit', wavespeed_status: r.status, detail: text.slice(0, 400) }, 502);
+      return submit(env, 'wavespeed-ai/image-face-swap', { image: urls[0], face_image: urls[1], target_index: 0, target_gender: 'all', output_format: 'jpeg' });
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/video-swap') {
+      if (limited(req.headers.get('CF-Connecting-IP') || 'x')) return json(env, { error: 'rate_limited' }, 429);
+      if (Number(req.headers.get('Content-Length') || 0) > VMAX + MAX + 65536) return json(env, { error: 'video_too_large' }, 413);
+      const fd = await req.formData().catch(() => null);
+      if (!fd) return json(env, { error: 'bad_video' }, 400);
+      if (fd.get('consent') !== 'true') return json(env, { error: 'consent_required' }, 400);
+      const v = fd.get('video');
+      const c = fd.get('character');
+      if (!(v instanceof File) || !(c instanceof File)) return json(env, { error: 'bad_video' }, 400);
+      if (v.size > VMAX) return json(env, { error: 'video_too_large' }, 413);
+      if (c.size > MAX) return json(env, { error: 'file_too_large' }, 413);
+      const vm = videoMimeOf(new Uint8Array(await v.slice(0, 16).arrayBuffer()));
+      const cm = mimeOf(new Uint8Array(await c.slice(0, 16).arrayBuffer()));
+      if (!vm) return json(env, { error: 'bad_video' }, 415);
+      if (!cm) return json(env, { error: 'bad_format' }, 415);
+
+      const vu = await upload(env, v, vm);
+      if (!vu.url) {
+        console.error('wavespeed_upload_error', vu.status, vu.detail);
+        return json(env, { error: 'internal', stage: 'upload_video', wavespeed_status: vu.status, detail: vu.detail }, 502);
       }
-      let p: any = {};
-      try { p = JSON.parse(text); } catch { /* ignore */ }
-      const task = p.data ?? p;
-      if (!task.id) return json(env, { error: 'internal', stage: 'submit', detail: text.slice(0, 400) }, 502);
-      return json(env, { job_id: task.id });
+      const cu = await upload(env, new Uint8Array(await c.arrayBuffer()), cm);
+      if (!cu.url) {
+        console.error('wavespeed_upload_error', cu.status, cu.detail);
+        return json(env, { error: 'internal', stage: 'upload_image', wavespeed_status: cu.status, detail: cu.detail }, 502);
+      }
+      return submit(env, 'wavespeed-ai/openjutsu/character-swap', { video: vu.url, images: [cu.url], resolution: '480p' });
     }
 
     const m = url.pathname.match(/^\/api\/jobs\/([A-Za-z0-9_-]+)(\/result)?$/);
@@ -122,7 +164,7 @@ export default {
         if (new URL(out).protocol !== 'https:') return json(env, { error: 'internal' }, 502);
         const img = await fetch(out);
         if (!img.ok) return json(env, { error: 'internal' }, 502);
-        return new Response(img.body, { headers: { ...cors(env), 'Content-Type': img.headers.get('Content-Type') || 'image/jpeg', 'Cache-Control': 'no-store' } });
+        return new Response(img.body, { headers: { ...cors(env), 'Content-Type': img.headers.get('Content-Type') || 'application/octet-stream', 'Cache-Control': 'no-store' } });
       }
 
       if (d.status === 'completed') return json(env, { status: 'done', progress: 100 });
