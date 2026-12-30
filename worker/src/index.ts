@@ -1,14 +1,12 @@
 export interface Env {
-  REPLICATE_API_TOKEN: string;
-  REPLICATE_MODEL_VERSION: string;
+  WAVESPEED_API_KEY: string;
   ALLOWED_ORIGIN: string;
-  INPUT_TARGET_KEY: string;
-  INPUT_SWAP_KEY: string;
 }
 
 const MAX = 10 * 1024 * 1024;
 const RL_MAX = 6; // swaps per minute per IP (best effort, per instance)
 const hits = new Map<string, number[]>();
+const API = 'https://api.wavespeed.ai/api/v3';
 
 const cors = (env: Env) => ({
   'Access-Control-Allow-Origin': env.ALLOWED_ORIGIN,
@@ -28,12 +26,6 @@ function mimeOf(b: Uint8Array): string | null {
   return null;
 }
 
-function dataUri(b: Uint8Array, mime: string): string {
-  let s = '';
-  for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
-  return `data:${mime};base64,${btoa(s)}`;
-}
-
 function limited(ip: string): boolean {
   const now = Date.now();
   const arr = (hits.get(ip) || []).filter((t) => now - t < 60000);
@@ -42,11 +34,28 @@ function limited(ip: string): boolean {
   return arr.length > RL_MAX;
 }
 
-const rep = (env: Env, path: string, init: RequestInit = {}) =>
-  fetch('https://api.replicate.com/v1' + path, {
+const ws = (env: Env, path: string, init: RequestInit = {}) =>
+  fetch(API + path, {
     ...init,
-    headers: { Authorization: `Bearer ${env.REPLICATE_API_TOKEN}`, 'Content-Type': 'application/json' },
+    headers: { Authorization: `Bearer ${env.WAVESPEED_API_KEY}`, ...((init.headers as Record<string, string>) || {}) },
   });
+
+// Upload image bytes to WaveSpeed storage and return a download URL
+async function upload(env: Env, b: Uint8Array, mime: string): Promise<{ url?: string; status?: number; detail?: string }> {
+  const ext = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg';
+  const r = await ws(env, `/media/upload/binary?ext=${ext}`, {
+    method: 'POST',
+    headers: { 'Content-Type': mime, file: `image.${ext}` },
+    body: b,
+  });
+  const text = await r.text().catch(() => '');
+  if (!r.ok) return { status: r.status, detail: text.slice(0, 400) };
+  let j: any = {};
+  try { j = JSON.parse(text); } catch { /* ignore */ }
+  const url = j?.data?.download_url ?? j?.download_url;
+  if (typeof url !== 'string') return { status: r.status, detail: text.slice(0, 400) };
+  return { url };
+}
 
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
@@ -60,7 +69,8 @@ export default {
       const fd = await req.formData().catch(() => null);
       if (!fd) return json(env, { error: 'bad_format' }, 400);
       if (fd.get('consent') !== 'true') return json(env, { error: 'consent_required' }, 400);
-      const uris: string[] = [];
+
+      const urls: string[] = [];
       for (const k of ['photo', 'donor']) {
         const f = fd.get(k);
         if (!(f instanceof File)) return json(env, { error: 'bad_format' }, 400);
@@ -68,46 +78,58 @@ export default {
         const b = new Uint8Array(await f.arrayBuffer());
         const m = mimeOf(b);
         if (!m) return json(env, { error: 'bad_format' }, 415);
-        uris.push(dataUri(b, m));
+        const up = await upload(env, b, m);
+        if (!up.url) {
+          // TEMPORARY debug: remove once everything works
+          console.error('wavespeed_upload_error', up.status, up.detail);
+          return json(env, { error: 'internal', stage: 'upload', wavespeed_status: up.status, detail: up.detail }, 502);
+        }
+        urls.push(up.url);
       }
-      const r = await rep(env, '/predictions', {
+
+      // photo = image to edit, donor = face that is placed onto it
+      const r = await ws(env, '/wavespeed-ai/image-face-swap', {
         method: 'POST',
-        body: JSON.stringify({ version: env.REPLICATE_MODEL_VERSION, input: { [env.INPUT_TARGET_KEY]: uris[0], [env.INPUT_SWAP_KEY]: uris[1] } }),
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ image: urls[0], face_image: urls[1], target_index: 0, target_gender: 'all', output_format: 'jpeg' }),
       });
+      const text = await r.text().catch(() => '');
       if (!r.ok) {
-        // TEMPORARY debug: expose Replicate status and message (remove once everything works)
-        const detail = (await r.text().catch(() => '')).slice(0, 400);
-        console.error('replicate_error', r.status, detail);
-        return json(env, { error: 'internal', replicate_status: r.status, detail }, 502);
+        // TEMPORARY debug: remove once everything works
+        console.error('wavespeed_error', r.status, text.slice(0, 400));
+        return json(env, { error: 'internal', stage: 'submit', wavespeed_status: r.status, detail: text.slice(0, 400) }, 502);
       }
-      const p: any = await r.json();
-      return json(env, { job_id: p.id });
+      let p: any = {};
+      try { p = JSON.parse(text); } catch { /* ignore */ }
+      const task = p.data ?? p;
+      if (!task.id) return json(env, { error: 'internal', stage: 'submit', detail: text.slice(0, 400) }, 502);
+      return json(env, { job_id: task.id });
     }
 
-    const m = url.pathname.match(/^\/api\/jobs\/([a-z0-9]+)(\/result)?$/i);
+    const m = url.pathname.match(/^\/api\/jobs\/([A-Za-z0-9_-]+)(\/result)?$/);
     if (m) {
       const id = m[1];
-      if (req.method === 'DELETE') {
-        await rep(env, `/predictions/${id}/cancel`, { method: 'POST' });
-        return json(env, { ok: true });
-      }
-      const r = await rep(env, `/predictions/${id}`);
+      if (req.method === 'DELETE') return json(env, { ok: true });
+      const r = await ws(env, `/predictions/${id}/result`);
       if (!r.ok) return json(env, { error: 'not_found' }, 404);
-      const p: any = await r.json();
-      const out = Array.isArray(p.output) ? p.output[0] : p.output;
+      const body: any = await r.json().catch(() => ({}));
+      const d = body.data ?? body;
+      const out = Array.isArray(d.outputs) ? d.outputs[0] : undefined;
 
       if (m[2]) {
-        // Stream the result through the proxy; only Replicate delivery hosts are allowed (SSRF guard)
-        if (p.status !== 'succeeded' || typeof out !== 'string') return json(env, { error: 'not_found' }, 404);
-        const host = new URL(out).hostname;
-        if (!host.endsWith('replicate.delivery')) return json(env, { error: 'internal' }, 502);
+        // Stream the result through the proxy (URL comes from the WaveSpeed API response, https only)
+        if (d.status !== 'completed' || typeof out !== 'string') return json(env, { error: 'not_found' }, 404);
+        if (new URL(out).protocol !== 'https:') return json(env, { error: 'internal' }, 502);
         const img = await fetch(out);
-        return new Response(img.body, { headers: { ...cors(env), 'Content-Type': img.headers.get('Content-Type') || 'image/png', 'Cache-Control': 'no-store' } });
+        if (!img.ok) return json(env, { error: 'internal' }, 502);
+        return new Response(img.body, { headers: { ...cors(env), 'Content-Type': img.headers.get('Content-Type') || 'image/jpeg', 'Cache-Control': 'no-store' } });
       }
 
-      if (p.status === 'succeeded') return json(env, { status: 'done', progress: 100 });
-      if (p.status === 'failed' || p.status === 'canceled') return json(env, { status: 'error', progress: 0, error: /nsfw|safety|sensitive/i.test(String(p.error)) ? 'nsfw' : 'internal' });
-      return json(env, { status: 'processing', progress: p.status === 'starting' ? 20 : 60 });
+      if (d.status === 'completed') return json(env, { status: 'done', progress: 100 });
+      if (['failed', 'cancelled', 'timeout', 'deleted'].includes(d.status)) {
+        return json(env, { status: 'error', progress: 0, error: /nsfw|safety|sensitive|moderation/i.test(String(d.error)) ? 'nsfw' : 'internal' });
+      }
+      return json(env, { status: 'processing', progress: d.status === 'created' ? 20 : 60 });
     }
     return json(env, { error: 'not_found' }, 404);
   },
