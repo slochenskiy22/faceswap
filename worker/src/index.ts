@@ -1,16 +1,25 @@
 export interface Env {
   WAVESPEED_API_KEY: string;
   ALLOWED_ORIGIN: string;
+  ACCESS_CODE?: string;
 }
 
 const MAX = 10 * 1024 * 1024;
 const VMAX = 30 * 1024 * 1024;
+const MAXD = 8; // max seconds for generated cartoons (cost control)
 const RL_MAX = 6; // requests per minute per IP (best effort, per instance)
 const hits = new Map<string, number[]>();
+const cartoonHits = new Map<string, number[]>();
 const API = 'https://api.wavespeed.ai/api/v3';
 const EXT: Record<string, string> = {
   'image/png': 'png', 'image/webp': 'webp', 'image/jpeg': 'jpg',
   'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm',
+};
+const STYLES: Record<string, string> = {
+  cartoon3d: 'Polished 3D animated family cartoon, expressive characters, soft cinematic lighting, vivid colors',
+  classic2d: 'Classic hand-drawn 2D cartoon, bold outlines, flat bright colors, smooth traditional animation',
+  anime: 'Anime-style animation, dynamic camera, painterly backgrounds, expressive eyes',
+  clay: 'Stop-motion claymation, handmade clay textures, warm lighting, charming imperfections',
 };
 
 const cors = (env: Env) => ({
@@ -43,6 +52,15 @@ function limited(ip: string): boolean {
   arr.push(now);
   hits.set(ip, arr);
   return arr.length > RL_MAX;
+}
+
+// Stricter limit for expensive text-to-video jobs: max N per window per IP (best effort, per instance)
+function limitedCartoon(ip: string, max: number, windowMs: number): boolean {
+  const now = Date.now();
+  const arr = (cartoonHits.get(ip) || []).filter((t) => now - t < windowMs);
+  arr.push(now);
+  cartoonHits.set(ip, arr);
+  return arr.length > max;
 }
 
 const ws = (env: Env, path: string, init: RequestInit = {}) =>
@@ -146,6 +164,29 @@ export default {
         return json(env, { error: 'internal', stage: 'upload_image', wavespeed_status: cu.status, detail: cu.detail }, 502);
       }
       return submit(env, 'wavespeed-ai/openjutsu/character-swap', { video: vu.url, images: [cu.url], resolution: '480p' });
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/cartoon') {
+      const ip = req.headers.get('CF-Connecting-IP') || 'x';
+      if (limitedCartoon(ip, 3, 3600000)) return json(env, { error: 'rate_limited' }, 429);
+      if (Number(req.headers.get('Content-Length') || 0) > 20000) return json(env, { error: 'bad_prompt' }, 413);
+      const b: any = await req.json().catch(() => null);
+      if (!b || b.consent !== true) return json(env, { error: 'consent_required' }, 400);
+      if (env.ACCESS_CODE && b.code !== env.ACCESS_CODE) return json(env, { error: 'access_denied' }, 403);
+      const prompt = typeof b.prompt === 'string' ? b.prompt.trim() : '';
+      if (prompt.length < 5 || prompt.length > 1500) return json(env, { error: 'bad_prompt' }, 400);
+      const d = Math.round(Number(b.duration));
+      const duration = d >= 4 && d <= MAXD ? d : 5;
+      const aspect = ['16:9', '9:16', '1:1'].includes(b.aspect_ratio) ? b.aspect_ratio : '16:9';
+      const style = typeof b.style === 'string' && Object.prototype.hasOwnProperty.call(STYLES, b.style) ? STYLES[b.style] : STYLES.cartoon3d;
+      return submit(env, 'bytedance/seedance-2.5/text-to-video', {
+        prompt: `${style}. ${prompt}`,
+        aspect_ratio: aspect,
+        duration,
+        resolution: '480p',
+        generate_audio: b.audio !== false,
+        output_format: 'mp4',
+      });
     }
 
     const m = url.pathname.match(/^\/api\/jobs\/([A-Za-z0-9_-]+)(\/result)?$/);

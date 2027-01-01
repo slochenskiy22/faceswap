@@ -22,6 +22,7 @@ function Inner({ children }: { children: ReactNode }) {
           <Link href='/' className='font-bold'>FaceSwap</Link>
           <Link href='/editor' className='text-sm hover:text-indigo-600'>{t('tab_photo')}</Link>
           <Link href='/video' className='text-sm hover:text-indigo-600'>{t('tab_video')}</Link>
+          <Link href='/cartoons' className='text-sm hover:text-indigo-600'>{lang === 'ru' ? 'Мультики' : 'Cartoons'}</Link>
         </nav>
         <div className='flex gap-2 text-sm'>
           <button onClick={() => setLang(lang === 'ru' ? 'en' : 'ru')} className='rounded border px-2 py-1'>{lang === 'ru' ? 'EN' : 'RU'}</button>
