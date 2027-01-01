@@ -5,7 +5,8 @@ import { poll, fetchVideoResult, remove } from '@/lib/api';
 
 const API = process.env.NEXT_PUBLIC_API_URL || '';
 const MAXREF = 10;
-const RMAX = 5 * 1024 * 1024;
+const RMAX = 25 * 1024 * 1024;
+const RTOTAL = 60 * 1024 * 1024;
 const OKT = ['image/jpeg', 'image/png', 'image/webp'];
 
 const L = {
@@ -13,25 +14,25 @@ const L = {
     title: 'Мультики по описанию', desc: 'Опишите сцену, и нейросеть Seedance 2.5 создаст короткий мультфильм со звуком.',
     hint: 'Ролик до 8 секунд, 480p. Генерация занимает несколько минут.',
     prompt: 'Описание сцены', ph: 'Например: маленький рыжий лисёнок запускает воздушного змея на зелёном холме, камера плавно облетает его',
-    refs: 'Референсы', refs_hint: 'До 10 картинок (JPG, PNG, WEBP, до 5 МБ каждая): герои, предметы, стиль. В описании можно ссылаться на них как @Image 1, @Image 2 и так далее.',
+    refs: 'Референсы', refs_hint: 'До 10 картинок (JPG, PNG, WEBP, до 25 МБ каждая, всего до 60 МБ): герои, предметы, стиль. В описании можно ссылаться на них как @Image 1, @Image 2 и так далее.',
     refs_add: 'Добавить картинки',
     style: 'Стиль', s3d: '3D-мультфильм', s2d: 'Классический 2D', anime: 'Аниме', clay: 'Пластилин',
     ratio: 'Формат', dur: 'Длительность', sec: 'с', audio: 'Со звуком', code: 'Код доступа (если требуется)',
     ok: 'Я подтверждаю, что описание и референсы не нарушают права третьих лиц и не содержат реальных людей без их согласия',
     go: 'Создать мультик', bad_prompt: 'Описание должно быть от 5 до 1500 символов', access_denied: 'Неверный код доступа', ai: 'Создано ИИ',
-    too_many_refs: 'Можно загрузить не более 10 референсов', file_too_large: 'Файл больше 5 МБ',
+    too_many_refs: 'Можно загрузить не более 10 референсов', file_too_large: 'Файл больше 25 МБ', total_too_large: 'Общий размер референсов больше 60 МБ',
   },
   en: {
     title: 'Cartoons from a text prompt', desc: 'Describe a scene and Seedance 2.5 will create a short cartoon with sound.',
     hint: 'Up to 8 seconds, 480p. Generation takes a few minutes.',
     prompt: 'Scene description', ph: 'For example: a little red fox flies a kite on a green hill, the camera slowly circles around it',
-    refs: 'References', refs_hint: 'Up to 10 images (JPG, PNG, WEBP, up to 5 MB each): characters, objects, style. You can mention them in the prompt as @Image 1, @Image 2 and so on.',
+    refs: 'References', refs_hint: 'Up to 10 images (JPG, PNG, WEBP, up to 25 MB each, 60 MB total): characters, objects, style. You can mention them in the prompt as @Image 1, @Image 2 and so on.',
     refs_add: 'Add images',
     style: 'Style', s3d: '3D animated', s2d: 'Classic 2D', anime: 'Anime', clay: 'Claymation',
     ratio: 'Aspect ratio', dur: 'Duration', sec: 's', audio: 'With sound', code: 'Access code (if required)',
     ok: 'I confirm the description and references do not infringe third-party rights and do not depict real people without their consent',
     go: 'Create cartoon', bad_prompt: 'Description must be 5 to 1500 characters', access_denied: 'Wrong access code', ai: 'AI-generated',
-    too_many_refs: 'No more than 10 references', file_too_large: 'File is larger than 5 MB',
+    too_many_refs: 'No more than 10 references', file_too_large: 'File is larger than 25 MB', total_too_large: 'References are larger than 60 MB in total',
   },
 } as const;
 
@@ -62,11 +63,13 @@ export default function Cartoons() {
     if (!list) return;
     let err = '';
     const next = [...refs];
+    let total = next.reduce((s, f) => s + f.size, 0);
     for (const f of Array.from(list)) {
       if (next.length >= MAXREF) { err = msg('too_many_refs'); break; }
       if (!OKT.includes(f.type)) { err = t('bad_format'); continue; }
       if (f.size > RMAX) { err = msg('file_too_large'); continue; }
-      next.push(f);
+      if (total + f.size > RTOTAL) { err = msg('total_too_large'); continue; }
+      next.push(f); total += f.size;
     }
     setRefs(next); setRErr(err);
     if (input.current) input.current.value = '';

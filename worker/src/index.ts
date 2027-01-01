@@ -6,7 +6,8 @@ export interface Env {
 
 const MAX = 10 * 1024 * 1024;
 const VMAX = 30 * 1024 * 1024;
-const RMAX = 5 * 1024 * 1024; // max size of one reference image
+const RMAX = 25 * 1024 * 1024; // max size of one reference image
+const RTOTAL = 60 * 1024 * 1024; // max total request size for references (Worker memory limit)
 const MAXREF = 10; // max reference images per cartoon
 const MAXD = 8; // max seconds for generated cartoons (cost control)
 const RL_MAX = 6; // requests per minute per IP (best effort, per instance)
@@ -171,7 +172,7 @@ export default {
     if (req.method === 'POST' && url.pathname === '/api/cartoon') {
       const ip = req.headers.get('CF-Connecting-IP') || 'x';
       if (limitedCartoon(ip, 3, 3600000)) return json(env, { error: 'rate_limited' }, 429);
-      if (Number(req.headers.get('Content-Length') || 0) > MAXREF * RMAX + 100000) return json(env, { error: 'file_too_large' }, 413);
+      if (Number(req.headers.get('Content-Length') || 0) > RTOTAL + 100000) return json(env, { error: 'file_too_large' }, 413);
       const fd = await req.formData().catch(() => null);
       if (!fd) return json(env, { error: 'bad_prompt' }, 400);
       if (fd.get('consent') !== 'true') return json(env, { error: 'consent_required' }, 400);
@@ -188,6 +189,7 @@ export default {
 
       const files = fd.getAll('refs').filter((f): f is File => f instanceof File);
       if (files.length > MAXREF) return json(env, { error: 'too_many_refs' }, 400);
+      if (files.reduce((s, f) => s + f.size, 0) > RTOTAL) return json(env, { error: 'total_too_large' }, 413);
       const refUrls: string[] = [];
       for (const f of files) {
         if (f.size > RMAX) return json(env, { error: 'file_too_large' }, 413);
