@@ -6,6 +6,8 @@ export interface Env {
 
 const MAX = 10 * 1024 * 1024;
 const VMAX = 30 * 1024 * 1024;
+const RMAX = 5 * 1024 * 1024; // max size of one reference image
+const MAXREF = 10; // max reference images per cartoon
 const MAXD = 8; // max seconds for generated cartoons (cost control)
 const RL_MAX = 6; // requests per minute per IP (best effort, per instance)
 const hits = new Map<string, number[]>();
@@ -169,23 +171,47 @@ export default {
     if (req.method === 'POST' && url.pathname === '/api/cartoon') {
       const ip = req.headers.get('CF-Connecting-IP') || 'x';
       if (limitedCartoon(ip, 3, 3600000)) return json(env, { error: 'rate_limited' }, 429);
-      if (Number(req.headers.get('Content-Length') || 0) > 20000) return json(env, { error: 'bad_prompt' }, 413);
-      const b: any = await req.json().catch(() => null);
-      if (!b || b.consent !== true) return json(env, { error: 'consent_required' }, 400);
-      if (env.ACCESS_CODE && b.code !== env.ACCESS_CODE) return json(env, { error: 'access_denied' }, 403);
-      const prompt = typeof b.prompt === 'string' ? b.prompt.trim() : '';
+      if (Number(req.headers.get('Content-Length') || 0) > MAXREF * RMAX + 100000) return json(env, { error: 'file_too_large' }, 413);
+      const fd = await req.formData().catch(() => null);
+      if (!fd) return json(env, { error: 'bad_prompt' }, 400);
+      if (fd.get('consent') !== 'true') return json(env, { error: 'consent_required' }, 400);
+      if (env.ACCESS_CODE && fd.get('code') !== env.ACCESS_CODE) return json(env, { error: 'access_denied' }, 403);
+      const prompt = String(fd.get('prompt') ?? '').trim();
       if (prompt.length < 5 || prompt.length > 1500) return json(env, { error: 'bad_prompt' }, 400);
-      const d = Math.round(Number(b.duration));
+      const d = Math.round(Number(fd.get('duration')));
       const duration = d >= 4 && d <= MAXD ? d : 5;
-      const aspect = ['16:9', '9:16', '1:1'].includes(b.aspect_ratio) ? b.aspect_ratio : '16:9';
-      const style = typeof b.style === 'string' && Object.prototype.hasOwnProperty.call(STYLES, b.style) ? STYLES[b.style] : STYLES.cartoon3d;
-      return submit(env, 'bytedance/seedance-2.5/text-to-video', {
-        prompt: `${style}. ${prompt}`,
-        aspect_ratio: aspect,
-        duration,
-        resolution: '480p',
-        generate_audio: b.audio !== false,
-        output_format: 'mp4',
+      const ar = String(fd.get('aspect_ratio') ?? '');
+      const aspect = ['16:9', '9:16', '1:1'].includes(ar) ? ar : '16:9';
+      const sk = String(fd.get('style') ?? '');
+      const style = Object.prototype.hasOwnProperty.call(STYLES, sk) ? STYLES[sk] : STYLES.cartoon3d;
+      const audio = fd.get('audio') !== 'false';
+
+      const files = fd.getAll('refs').filter((f): f is File => f instanceof File);
+      if (files.length > MAXREF) return json(env, { error: 'too_many_refs' }, 400);
+      const refUrls: string[] = [];
+      for (const f of files) {
+        if (f.size > RMAX) return json(env, { error: 'file_too_large' }, 413);
+        const m = mimeOf(new Uint8Array(await f.slice(0, 16).arrayBuffer()));
+        if (!m) return json(env, { error: 'bad_format' }, 415);
+        const up = await upload(env, f, m);
+        if (!up.url) {
+          console.error('wavespeed_upload_error', up.status, up.detail);
+          return json(env, { error: 'internal', stage: 'upload_ref', wavespeed_status: up.status, detail: up.detail }, 502);
+        }
+        refUrls.push(up.url);
+      }
+
+      if (refUrls.length === 0) {
+        return submit(env, 'bytedance/seedance-2.5/text-to-video', {
+          prompt: `${style}. ${prompt}`,
+          aspect_ratio: aspect, duration, resolution: '480p', generate_audio: audio,
+        });
+      }
+      const tags = refUrls.map((_, i) => `@Image ${i + 1}`).join(', ');
+      return submit(env, 'bytedance/seedance-2.5/reference-to-video', {
+        prompt: `${style}. ${prompt} Use ${tags} as visual references for the characters, objects and overall look.`,
+        reference_images: refUrls,
+        aspect_ratio: aspect, duration, resolution: '480p', generate_audio: audio,
       });
     }
 

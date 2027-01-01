@@ -1,28 +1,37 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useT } from '@/lib/i18n';
 import { poll, fetchVideoResult, remove } from '@/lib/api';
 
 const API = process.env.NEXT_PUBLIC_API_URL || '';
+const MAXREF = 10;
+const RMAX = 5 * 1024 * 1024;
+const OKT = ['image/jpeg', 'image/png', 'image/webp'];
 
 const L = {
   ru: {
     title: 'Мультики по описанию', desc: 'Опишите сцену, и нейросеть Seedance 2.5 создаст короткий мультфильм со звуком.',
     hint: 'Ролик до 8 секунд, 480p. Генерация занимает несколько минут.',
     prompt: 'Описание сцены', ph: 'Например: маленький рыжий лисёнок запускает воздушного змея на зелёном холме, камера плавно облетает его',
+    refs: 'Референсы', refs_hint: 'До 10 картинок (JPG, PNG, WEBP, до 5 МБ каждая): герои, предметы, стиль. В описании можно ссылаться на них как @Image 1, @Image 2 и так далее.',
+    refs_add: 'Добавить картинки',
     style: 'Стиль', s3d: '3D-мультфильм', s2d: 'Классический 2D', anime: 'Аниме', clay: 'Пластилин',
     ratio: 'Формат', dur: 'Длительность', sec: 'с', audio: 'Со звуком', code: 'Код доступа (если требуется)',
-    ok: 'Я подтверждаю, что описание не нарушает права третьих лиц и не содержит реальных людей без их согласия',
+    ok: 'Я подтверждаю, что описание и референсы не нарушают права третьих лиц и не содержат реальных людей без их согласия',
     go: 'Создать мультик', bad_prompt: 'Описание должно быть от 5 до 1500 символов', access_denied: 'Неверный код доступа', ai: 'Создано ИИ',
+    too_many_refs: 'Можно загрузить не более 10 референсов', file_too_large: 'Файл больше 5 МБ',
   },
   en: {
     title: 'Cartoons from a text prompt', desc: 'Describe a scene and Seedance 2.5 will create a short cartoon with sound.',
     hint: 'Up to 8 seconds, 480p. Generation takes a few minutes.',
     prompt: 'Scene description', ph: 'For example: a little red fox flies a kite on a green hill, the camera slowly circles around it',
+    refs: 'References', refs_hint: 'Up to 10 images (JPG, PNG, WEBP, up to 5 MB each): characters, objects, style. You can mention them in the prompt as @Image 1, @Image 2 and so on.',
+    refs_add: 'Add images',
     style: 'Style', s3d: '3D animated', s2d: 'Classic 2D', anime: 'Anime', clay: 'Claymation',
     ratio: 'Aspect ratio', dur: 'Duration', sec: 's', audio: 'With sound', code: 'Access code (if required)',
-    ok: 'I confirm the description does not infringe third-party rights and does not depict real people without their consent',
+    ok: 'I confirm the description and references do not infringe third-party rights and do not depict real people without their consent',
     go: 'Create cartoon', bad_prompt: 'Description must be 5 to 1500 characters', access_denied: 'Wrong access code', ai: 'AI-generated',
+    too_many_refs: 'No more than 10 references', file_too_large: 'File is larger than 5 MB',
   },
 } as const;
 
@@ -37,21 +46,42 @@ export default function Cartoons() {
   const [audio, setAudio] = useState(true);
   const [code, setCode] = useState('');
   const [consent, setConsent] = useState(false);
+  const [refs, setRefs] = useState<File[]>([]);
+  const [rErr, setRErr] = useState('');
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState('');
   const [res, setRes] = useState<string | null>(null);
+  const input = useRef<HTMLInputElement>(null);
   const alive = useRef(true);
   useEffect(() => () => { alive.current = false; }, []);
+  const urls = useMemo(() => refs.map((f) => URL.createObjectURL(f)), [refs]);
+  useEffect(() => () => urls.forEach((u) => URL.revokeObjectURL(u)), [urls]);
+
+  const addRefs = (list: FileList | null) => {
+    if (!list) return;
+    let err = '';
+    const next = [...refs];
+    for (const f of Array.from(list)) {
+      if (next.length >= MAXREF) { err = msg('too_many_refs'); break; }
+      if (!OKT.includes(f.type)) { err = t('bad_format'); continue; }
+      if (f.size > RMAX) { err = msg('file_too_large'); continue; }
+      next.push(f);
+    }
+    setRefs(next); setRErr(err);
+    if (input.current) input.current.value = '';
+  };
 
   const run = async () => {
     setBusy(true); setError(''); setRes(null); setProgress(5);
     let id = '';
     try {
-      const r = await fetch(`${API}/api/cartoon`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt, style, aspect_ratio: ratio, duration, audio, code, consent: true }),
-      }).catch(() => { throw new Error('internal'); });
+      const fd = new FormData();
+      fd.append('prompt', prompt); fd.append('style', style); fd.append('aspect_ratio', ratio);
+      fd.append('duration', String(duration)); fd.append('audio', String(audio));
+      fd.append('code', code); fd.append('consent', 'true');
+      refs.forEach((f) => fd.append('refs', f));
+      const r = await fetch(`${API}/api/cartoon`, { method: 'POST', body: fd }).catch(() => { throw new Error('internal'); });
       if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || 'internal'); }
       id = (await r.json()).job_id;
       const t0 = Date.now();
@@ -80,6 +110,26 @@ export default function Cartoons() {
       <div>
         <p className='mb-2 font-medium'>{x.prompt}</p>
         <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} maxLength={1500} rows={5} placeholder={x.ph} className={sel} />
+      </div>
+      <div>
+        <p className='mb-1 font-medium'>{x.refs} <span className='text-sm font-normal text-slate-500'>{refs.length}/{MAXREF}</span></p>
+        <p className='mb-2 text-sm text-slate-500'>{x.refs_hint}</p>
+        <div className='grid grid-cols-3 gap-3 sm:grid-cols-5'>
+          {urls.map((u, i) => (
+            <div key={u} className='relative aspect-square overflow-hidden rounded-xl border border-slate-300 dark:border-slate-700'>
+              <img src={u} alt='' className='h-full w-full object-cover' />
+              <span className='absolute left-1 top-1 rounded bg-black/50 px-1.5 text-xs text-white'>{i + 1}</span>
+              <button type='button' aria-label='remove' onClick={() => setRefs(refs.filter((_, k) => k !== i))}
+                className='absolute right-1 top-1 rounded-full bg-black/60 px-1.5 text-xs text-white'>✕</button>
+            </div>
+          ))}
+          {refs.length < MAXREF && (
+            <button type='button' onClick={() => input.current?.click()}
+              className='flex aspect-square items-center justify-center rounded-xl border-2 border-dashed border-slate-300 px-2 text-center text-sm text-slate-500 hover:border-indigo-500 dark:border-slate-700'>+ {x.refs_add}</button>
+          )}
+        </div>
+        <input ref={input} type='file' hidden multiple accept='image/jpeg,image/png,image/webp' onChange={(e) => addRefs(e.target.files)} />
+        {rErr && <p className='mt-1 text-sm text-red-500'>{rErr}</p>}
       </div>
       <div className='grid gap-4 sm:grid-cols-3'>
         <label className='text-sm'>{x.style}
