@@ -11,6 +11,7 @@ const RMAX = 25 * 1024 * 1024; // max size of one reference image
 const RTOTAL = 60 * 1024 * 1024; // max total request size for references (Worker memory limit)
 const MAXREF = 10; // max reference images per cartoon
 const MAXD = 30; // max seconds for generated cartoons
+const MAXP = 5000; // max characters in the scene description
 const PRICE: Record<string, number> = { '480p': 0.072, '720p': 0.144, '1080p': 0.288 }; // USD per second, Seedance 2.6 Flash
 const DEFAULT_MAX_COST = 3; // USD per request unless MAX_COST_USD is set
 const RL_MAX = 6; // requests per minute per IP (best effort, per instance)
@@ -181,7 +182,7 @@ export default {
       if (fd.get('consent') !== 'true') return json(env, { error: 'consent_required' }, 400);
       if (env.ACCESS_CODE && fd.get('code') !== env.ACCESS_CODE) return json(env, { error: 'access_denied' }, 403);
       const prompt = String(fd.get('prompt') ?? '').trim();
-      if (prompt.length < 5 || prompt.length > 1500) return json(env, { error: 'bad_prompt' }, 400);
+      if (prompt.length < 5 || prompt.length > MAXP) return json(env, { error: 'bad_prompt' }, 400);
       const d = Math.round(Number(fd.get('duration')));
       const duration = d >= 4 && d <= MAXD ? d : 5;
       const rs = String(fd.get('resolution') ?? '');

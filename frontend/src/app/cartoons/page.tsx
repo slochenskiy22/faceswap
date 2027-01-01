@@ -5,6 +5,7 @@ import { poll, fetchVideoResult, remove } from '@/lib/api';
 
 const API = process.env.NEXT_PUBLIC_API_URL || '';
 const MAXREF = 10;
+const MAXP = 5000;
 const RMAX = 25 * 1024 * 1024;
 const RTOTAL = 60 * 1024 * 1024;
 const OKT = ['image/jpeg', 'image/png', 'image/webp'];
@@ -24,7 +25,7 @@ const L = {
     ratio: 'Формат', quality: 'Качество', q480: '480p — экономно', q720: '720p — стандарт', q1080: '1080p — максимум',
     dur: 'Длительность', sec: 'с', cost: 'Примерная стоимость', audio: 'Со звуком', code: 'Код доступа (если требуется)',
     ok: 'Я подтверждаю, что описание и референсы не нарушают права третьих лиц и не содержат реальных людей без их согласия',
-    go: 'Создать мультик', bad_prompt: 'Описание должно быть от 5 до 1500 символов', access_denied: 'Неверный код доступа', ai: 'Создано ИИ',
+    go: 'Создать мультик', bad_prompt: 'Описание должно быть от 5 до 5000 символов', access_denied: 'Неверный код доступа', ai: 'Создано ИИ',
     too_many_refs: 'Можно загрузить не более 10 референсов', file_too_large: 'Файл больше 25 МБ', total_too_large: 'Общий размер референсов больше 60 МБ',
     too_expensive: 'Слишком дорогой запрос: уменьшите длительность или выберите качество пониже',
   },
@@ -41,7 +42,7 @@ const L = {
     ratio: 'Aspect ratio', quality: 'Quality', q480: '480p — economy', q720: '720p — standard', q1080: '1080p — maximum',
     dur: 'Duration', sec: 's', cost: 'Estimated cost', audio: 'With sound', code: 'Access code (if required)',
     ok: 'I confirm the description and references do not infringe third-party rights and do not depict real people without their consent',
-    go: 'Create cartoon', bad_prompt: 'Description must be 5 to 1500 characters', access_denied: 'Wrong access code', ai: 'AI-generated',
+    go: 'Create cartoon', bad_prompt: 'Description must be 5 to 5000 characters', access_denied: 'Wrong access code', ai: 'AI-generated',
     too_many_refs: 'No more than 10 references', file_too_large: 'File is larger than 25 MB', total_too_large: 'References are larger than 60 MB in total',
     too_expensive: 'Request is too expensive: shorten the video or choose lower quality',
   },
@@ -127,8 +128,8 @@ export default function Cartoons() {
         <p className='mt-1 text-sm text-slate-500'>{x.hint}</p>
       </div>
       <div>
-        <p className='mb-2 font-medium'>{x.prompt}</p>
-        <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} maxLength={1500} rows={5} placeholder={x.ph} className={sel} />
+        <p className='mb-2 font-medium'>{x.prompt} <span className='text-sm font-normal text-slate-500'>{prompt.length}/{MAXP}</span></p>
+        <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} maxLength={MAXP} rows={8} placeholder={x.ph} className={sel} />
       </div>
       <div>
         <p className='mb-1 font-medium'>{x.dlg}</p>
