@@ -2,6 +2,7 @@ export interface Env {
   WAVESPEED_API_KEY: string;
   ALLOWED_ORIGIN: string;
   ACCESS_CODE?: string;
+  MAX_COST_USD?: string;
 }
 
 const MAX = 10 * 1024 * 1024;
@@ -9,7 +10,9 @@ const VMAX = 30 * 1024 * 1024;
 const RMAX = 25 * 1024 * 1024; // max size of one reference image
 const RTOTAL = 60 * 1024 * 1024; // max total request size for references (Worker memory limit)
 const MAXREF = 10; // max reference images per cartoon
-const MAXD = 8; // max seconds for generated cartoons (cost control)
+const MAXD = 30; // max seconds for generated cartoons
+const PRICE: Record<string, number> = { '480p': 0.072, '720p': 0.144, '1080p': 0.288 }; // USD per second, Seedance 2.6 Flash
+const DEFAULT_MAX_COST = 3; // USD per request unless MAX_COST_USD is set
 const RL_MAX = 6; // requests per minute per IP (best effort, per instance)
 const hits = new Map<string, number[]>();
 const cartoonHits = new Map<string, number[]>();
@@ -181,11 +184,22 @@ export default {
       if (prompt.length < 5 || prompt.length > 1500) return json(env, { error: 'bad_prompt' }, 400);
       const d = Math.round(Number(fd.get('duration')));
       const duration = d >= 4 && d <= MAXD ? d : 5;
+      const rs = String(fd.get('resolution') ?? '');
+      const resolution = Object.prototype.hasOwnProperty.call(PRICE, rs) ? rs : '480p';
+      const maxCost = Number(env.MAX_COST_USD) > 0 ? Number(env.MAX_COST_USD) : DEFAULT_MAX_COST;
+      if (PRICE[resolution] * duration > maxCost + 1e-9) return json(env, { error: 'too_expensive' }, 400);
       const ar = String(fd.get('aspect_ratio') ?? '');
       const aspect = ['16:9', '9:16', '1:1'].includes(ar) ? ar : '16:9';
       const sk = String(fd.get('style') ?? '');
       const style = Object.prototype.hasOwnProperty.call(STYLES, sk) ? STYLES[sk] : STYLES.cartoon3d;
-      const audio = fd.get('audio') !== 'false';
+
+      // Spoken line: Seedance reads exact speech in curly braces; language must be named
+      const dialogue = String(fd.get('dialogue') ?? '').replace(/[{}]/g, '').trim().slice(0, 600);
+      const lang = fd.get('speech_lang') === 'en' ? 'English' : 'Russian';
+      const speech = dialogue
+        ? ` The character speaks in ${lang}. Spoken line in ${lang}, exact words: {${dialogue}}. One speaker, clear natural ${lang} voice, lips synchronized to the words, no singing, no subtitles, no on-screen text.`
+        : '';
+      const audio = dialogue ? true : fd.get('audio') !== 'false';
 
       const files = fd.getAll('refs').filter((f): f is File => f instanceof File);
       if (files.length > MAXREF) return json(env, { error: 'too_many_refs' }, 400);
@@ -205,15 +219,15 @@ export default {
 
       if (refUrls.length === 0) {
         return submit(env, 'bytedance/seedance-2.6-flash/text-to-video', {
-          prompt: `${style}. ${prompt}`,
-          aspect_ratio: aspect, duration, resolution: '480p', generate_audio: audio,
+          prompt: `${style}. ${prompt}${speech}`,
+          aspect_ratio: aspect, duration, resolution, generate_audio: audio,
         });
       }
       const tags = refUrls.map((_, i) => `@Image ${i + 1}`).join(', ');
       return submit(env, 'bytedance/seedance-2.6-flash/reference-to-video', {
-        prompt: `${style}. ${prompt} Use ${tags} as visual references for the characters, objects and overall look.`,
+        prompt: `${style}. ${prompt} Use ${tags} as visual references for the characters, objects and overall look.${speech}`,
         reference_images: refUrls,
-        aspect_ratio: aspect, duration, resolution: '480p', generate_audio: audio,
+        aspect_ratio: aspect, duration, resolution, generate_audio: audio,
       });
     }
 

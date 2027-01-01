@@ -8,31 +8,42 @@ const MAXREF = 10;
 const RMAX = 25 * 1024 * 1024;
 const RTOTAL = 60 * 1024 * 1024;
 const OKT = ['image/jpeg', 'image/png', 'image/webp'];
+const PRICE: Record<string, number> = { '480p': 0.072, '720p': 0.144, '1080p': 0.288 };
 
 const L = {
   ru: {
     title: 'Мультики по описанию', desc: 'Опишите сцену, и нейросеть Seedance 2.6 Flash создаст короткий мультфильм со звуком.',
-    hint: 'Ролик до 8 секунд, 480p. Генерация занимает несколько минут.',
+    hint: 'Ролик от 4 до 30 секунд. Генерация занимает несколько минут.',
     prompt: 'Описание сцены', ph: 'Например: маленький рыжий лисёнок запускает воздушного змея на зелёном холме, камера плавно облетает его',
+    dlg: 'Реплика персонажа (необязательно)', dlg_ph: 'Точный текст, который персонаж скажет вслух',
+    dlg_hint: 'Пишите кириллицей, одна реплика одного персонажа, короткими фразами: примерно 12–18 слов на 6–8 секунд. Для русской речи официальной гарантии у модели нет, поэтому произношение нужно проверять.',
+    lang: 'Язык речи', l_ru: 'Русский', l_en: 'Английский',
     refs: 'Референсы', refs_hint: 'До 10 картинок (JPG, PNG, WEBP, до 25 МБ каждая, всего до 60 МБ): герои, предметы, стиль. В описании можно ссылаться на них как @Image 1, @Image 2 и так далее.',
     refs_add: 'Добавить картинки',
     style: 'Стиль', s3d: '3D-мультфильм', s2d: 'Классический 2D', anime: 'Аниме', clay: 'Пластилин',
-    ratio: 'Формат', dur: 'Длительность', sec: 'с', audio: 'Со звуком', code: 'Код доступа (если требуется)',
+    ratio: 'Формат', quality: 'Качество', q480: '480p — экономно', q720: '720p — стандарт', q1080: '1080p — максимум',
+    dur: 'Длительность', sec: 'с', cost: 'Примерная стоимость', audio: 'Со звуком', code: 'Код доступа (если требуется)',
     ok: 'Я подтверждаю, что описание и референсы не нарушают права третьих лиц и не содержат реальных людей без их согласия',
     go: 'Создать мультик', bad_prompt: 'Описание должно быть от 5 до 1500 символов', access_denied: 'Неверный код доступа', ai: 'Создано ИИ',
     too_many_refs: 'Можно загрузить не более 10 референсов', file_too_large: 'Файл больше 25 МБ', total_too_large: 'Общий размер референсов больше 60 МБ',
+    too_expensive: 'Слишком дорогой запрос: уменьшите длительность или выберите качество пониже',
   },
   en: {
     title: 'Cartoons from a text prompt', desc: 'Describe a scene and Seedance 2.6 Flash will create a short cartoon with sound.',
-    hint: 'Up to 8 seconds, 480p. Generation takes a few minutes.',
+    hint: 'From 4 to 30 seconds. Generation takes a few minutes.',
     prompt: 'Scene description', ph: 'For example: a little red fox flies a kite on a green hill, the camera slowly circles around it',
+    dlg: 'Character line (optional)', dlg_ph: 'The exact words the character will say out loud',
+    dlg_hint: 'Use one short line from one speaker: about 12–18 words per 6–8 seconds. Always check the pronunciation.',
+    lang: 'Speech language', l_ru: 'Russian', l_en: 'English',
     refs: 'References', refs_hint: 'Up to 10 images (JPG, PNG, WEBP, up to 25 MB each, 60 MB total): characters, objects, style. You can mention them in the prompt as @Image 1, @Image 2 and so on.',
     refs_add: 'Add images',
     style: 'Style', s3d: '3D animated', s2d: 'Classic 2D', anime: 'Anime', clay: 'Claymation',
-    ratio: 'Aspect ratio', dur: 'Duration', sec: 's', audio: 'With sound', code: 'Access code (if required)',
+    ratio: 'Aspect ratio', quality: 'Quality', q480: '480p — economy', q720: '720p — standard', q1080: '1080p — maximum',
+    dur: 'Duration', sec: 's', cost: 'Estimated cost', audio: 'With sound', code: 'Access code (if required)',
     ok: 'I confirm the description and references do not infringe third-party rights and do not depict real people without their consent',
     go: 'Create cartoon', bad_prompt: 'Description must be 5 to 1500 characters', access_denied: 'Wrong access code', ai: 'AI-generated',
     too_many_refs: 'No more than 10 references', file_too_large: 'File is larger than 25 MB', total_too_large: 'References are larger than 60 MB in total',
+    too_expensive: 'Request is too expensive: shorten the video or choose lower quality',
   },
 } as const;
 
@@ -41,8 +52,11 @@ export default function Cartoons() {
   const x = L[lang as 'ru' | 'en'] || L.ru;
   const msg = (e: string) => (x as Record<string, string>)[e] ?? t(e);
   const [prompt, setPrompt] = useState('');
+  const [dialogue, setDialogue] = useState('');
+  const [speechLang, setSpeechLang] = useState('ru');
   const [style, setStyle] = useState('cartoon3d');
   const [ratio, setRatio] = useState('16:9');
+  const [quality, setQuality] = useState('480p');
   const [duration, setDuration] = useState(5);
   const [audio, setAudio] = useState(true);
   const [code, setCode] = useState('');
@@ -58,6 +72,7 @@ export default function Cartoons() {
   useEffect(() => () => { alive.current = false; }, []);
   const urls = useMemo(() => refs.map((f) => URL.createObjectURL(f)), [refs]);
   useEffect(() => () => urls.forEach((u) => URL.revokeObjectURL(u)), [urls]);
+  const estimate = (PRICE[quality] * duration).toFixed(2);
 
   const addRefs = (list: FileList | null) => {
     if (!list) return;
@@ -81,6 +96,7 @@ export default function Cartoons() {
     try {
       const fd = new FormData();
       fd.append('prompt', prompt); fd.append('style', style); fd.append('aspect_ratio', ratio);
+      fd.append('resolution', quality); fd.append('dialogue', dialogue); fd.append('speech_lang', speechLang);
       fd.append('duration', String(duration)); fd.append('audio', String(audio));
       fd.append('code', code); fd.append('consent', 'true');
       refs.forEach((f) => fd.append('refs', f));
@@ -91,7 +107,7 @@ export default function Cartoons() {
       for (;;) {
         await new Promise((ok) => setTimeout(ok, 4000));
         if (!alive.current) return;
-        if (Date.now() - t0 > 900000) throw new Error('timeout');
+        if (Date.now() - t0 > 1500000) throw new Error('timeout');
         const j = await poll(id);
         setProgress(j.progress);
         if (j.status === 'error') throw new Error(j.error || 'internal');
@@ -113,6 +129,16 @@ export default function Cartoons() {
       <div>
         <p className='mb-2 font-medium'>{x.prompt}</p>
         <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} maxLength={1500} rows={5} placeholder={x.ph} className={sel} />
+      </div>
+      <div>
+        <p className='mb-1 font-medium'>{x.dlg}</p>
+        <p className='mb-2 text-sm text-slate-500'>{x.dlg_hint}</p>
+        <textarea value={dialogue} onChange={(e) => setDialogue(e.target.value)} maxLength={600} rows={2} placeholder={x.dlg_ph} className={sel} />
+        <label className='mt-2 block text-sm sm:w-64'>{x.lang}
+          <select value={speechLang} onChange={(e) => setSpeechLang(e.target.value)} className={sel + ' mt-1'}>
+            <option value='ru'>{x.l_ru}</option><option value='en'>{x.l_en}</option>
+          </select>
+        </label>
       </div>
       <div>
         <p className='mb-1 font-medium'>{x.refs} <span className='text-sm font-normal text-slate-500'>{refs.length}/{MAXREF}</span></p>
@@ -146,10 +172,16 @@ export default function Cartoons() {
             <option value='16:9'>16:9</option><option value='9:16'>9:16</option><option value='1:1'>1:1</option>
           </select>
         </label>
-        <label className='text-sm'>{x.dur}: {duration} {x.sec}
-          <input type='range' min={4} max={8} value={duration} onChange={(e) => setDuration(Number(e.target.value))} className='mt-3 w-full' />
+        <label className='text-sm'>{x.quality}
+          <select value={quality} onChange={(e) => setQuality(e.target.value)} className={sel + ' mt-1'}>
+            <option value='480p'>{x.q480}</option><option value='720p'>{x.q720}</option><option value='1080p'>{x.q1080}</option>
+          </select>
         </label>
       </div>
+      <label className='block text-sm'>{x.dur}: {duration} {x.sec}
+        <input type='range' min={4} max={30} value={duration} onChange={(e) => setDuration(Number(e.target.value))} className='mt-2 w-full' />
+      </label>
+      <p className='rounded-lg bg-slate-100 px-3 py-2 text-sm dark:bg-slate-800'>{x.cost}: ≈ ${estimate}</p>
       <label className='flex gap-2 text-sm'><input type='checkbox' checked={audio} onChange={(e) => setAudio(e.target.checked)} />{x.audio}</label>
       <label className='block text-sm'>{x.code}
         <input type='password' value={code} onChange={(e) => setCode(e.target.value)} className={sel + ' mt-1 sm:w-64'} />
