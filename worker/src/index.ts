@@ -204,13 +204,13 @@ export default {
       }
 
       if (refUrls.length === 0) {
-        return submit(env, 'bytedance/seedance-2.5/text-to-video', {
+        return submit(env, 'bytedance/seedance-2.6-flash/text-to-video', {
           prompt: `${style}. ${prompt}`,
           aspect_ratio: aspect, duration, resolution: '480p', generate_audio: audio,
         });
       }
       const tags = refUrls.map((_, i) => `@Image ${i + 1}`).join(', ');
-      return submit(env, 'bytedance/seedance-2.5/reference-to-video', {
+      return submit(env, 'bytedance/seedance-2.6-flash/reference-to-video', {
         prompt: `${style}. ${prompt} Use ${tags} as visual references for the characters, objects and overall look.`,
         reference_images: refUrls,
         aspect_ratio: aspect, duration, resolution: '480p', generate_audio: audio,

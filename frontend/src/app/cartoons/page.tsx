@@ -11,7 +11,7 @@ const OKT = ['image/jpeg', 'image/png', 'image/webp'];
 
 const L = {
   ru: {
-    title: 'Мультики по описанию', desc: 'Опишите сцену, и нейросеть Seedance 2.5 создаст короткий мультфильм со звуком.',
+    title: 'Мультики по описанию', desc: 'Опишите сцену, и нейросеть Seedance 2.6 Flash создаст короткий мультфильм со звуком.',
     hint: 'Ролик до 8 секунд, 480p. Генерация занимает несколько минут.',
     prompt: 'Описание сцены', ph: 'Например: маленький рыжий лисёнок запускает воздушного змея на зелёном холме, камера плавно облетает его',
     refs: 'Референсы', refs_hint: 'До 10 картинок (JPG, PNG, WEBP, до 25 МБ каждая, всего до 60 МБ): герои, предметы, стиль. В описании можно ссылаться на них как @Image 1, @Image 2 и так далее.',
@@ -23,7 +23,7 @@ const L = {
     too_many_refs: 'Можно загрузить не более 10 референсов', file_too_large: 'Файл больше 25 МБ', total_too_large: 'Общий размер референсов больше 60 МБ',
   },
   en: {
-    title: 'Cartoons from a text prompt', desc: 'Describe a scene and Seedance 2.5 will create a short cartoon with sound.',
+    title: 'Cartoons from a text prompt', desc: 'Describe a scene and Seedance 2.6 Flash will create a short cartoon with sound.',
     hint: 'Up to 8 seconds, 480p. Generation takes a few minutes.',
     prompt: 'Scene description', ph: 'For example: a little red fox flies a kite on a green hill, the camera slowly circles around it',
     refs: 'References', refs_hint: 'Up to 10 images (JPG, PNG, WEBP, up to 25 MB each, 60 MB total): characters, objects, style. You can mention them in the prompt as @Image 1, @Image 2 and so on.',
