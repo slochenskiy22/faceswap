@@ -1,4 +1,5 @@
 import previous, { Env } from './index';
+import { uploadClip } from './clip-upload';
 const API = 'https://api.wavespeed.ai/api/v3';
 const attempts = new Map<string, number[]>();
 const headers = (e: Env) => ({ 'Access-Control-Allow-Origin': e.ALLOWED_ORIGIN, 'Vary': 'Origin', 'Cache-Control': 'no-store', 'Content-Type': 'application/json' });
@@ -16,12 +17,13 @@ function source(value: unknown): string {
 }
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
+    if (new URL(req.url).pathname === '/api/clips/upload') return uploadClip(req, env);
     if (new URL(req.url).pathname !== '/api/clips') return previous.fetch(req, env);
     if (req.method === 'OPTIONS') return previous.fetch(req, env);
     if (req.method !== 'POST') return answer(env, { error: 'method_not_allowed' }, 405);
     if (req.headers.get('Origin') && req.headers.get('Origin') !== env.ALLOWED_ORIGIN) return answer(env, { error: 'Forbidden' }, 403);
     try {
-      if (Number(req.headers.get('Content-Length') || 0) > 30 * 1024 * 1024 + 65536) return answer(env, { error: 'Файл больше 30 МБ' }, 413);
+      if (Number(req.headers.get('Content-Length') || 0) > 30 * 1024 * 1024 + 65536) return answer(env, { error: 'Для больших файлов обновите страницу: новая загрузка поддерживает до 100 МБ' }, 413);
       const fd = await req.formData();
       if (env.ACCESS_CODE && fd.get('code') !== env.ACCESS_CODE) return answer(env, { error: 'Неверный код доступа' }, 403);
       if (fd.get('consent') !== 'true') return answer(env, { error: 'Подтвердите права на видео' }, 400);
@@ -33,7 +35,7 @@ export default {
       const action = fd.get('action');
       if (action === 'upload') {
         const f = fd.get('video');
-        if (!(f instanceof File) || f.size === 0 || f.size > 30 * 1024 * 1024) throw new Error('Выберите видео до 30 МБ');
+        if (!(f instanceof File) || f.size === 0 || f.size > 30 * 1024 * 1024) throw new Error('Для загрузки до 100 МБ обновите страницу');
         const b = new Uint8Array(await f.slice(0, 16).arrayBuffer());
         const mp4 = b[4] === 102 && b[5] === 116 && b[6] === 121 && b[7] === 112;
         const webm = b[0] === 26 && b[1] === 69 && b[2] === 223 && b[3] === 163;

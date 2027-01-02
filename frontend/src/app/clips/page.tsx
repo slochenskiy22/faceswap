@@ -2,6 +2,7 @@
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 const API = process.env.NEXT_PUBLIC_API_URL || '';
+const MAX_VIDEO_BYTES = 100_000_000;
 type Clip = { url: string; name: string };
 export default function Clips() {
   const [url, setUrl] = useState(''); const [file, setFile] = useState<File | null>(null);
@@ -16,6 +17,17 @@ export default function Clips() {
     Object.entries(fields).forEach(([k, v]) => fd.set(k, v));
     const r = await fetch(API + '/api/clips', { method: 'POST', body: fd });
     const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || `Ошибка ${r.status}`); return j;
+  }
+  async function uploadVideo(video: File): Promise<string> {
+    const r = await fetch(API + '/api/clips/upload', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream', 'X-Access-Code': encodeURIComponent(code), 'X-Consent': String(consent) },
+      body: video,
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || (r.status === 413 ? 'Файл превышает лимит сервера' : `Ошибка загрузки ${r.status}`));
+    if (typeof j.video !== 'string') throw new Error('Сервер не вернул адрес видео');
+    return j.video;
   }
   async function wait(id: string) {
     const start = Date.now();
@@ -35,8 +47,8 @@ export default function Clips() {
       if (!consent) throw new Error('Подтвердите права на видео');
       let source = url.trim();
       if (file) {
-        if (file.size > 30 * 1024 * 1024) throw new Error('Файл больше 30 МБ');
-        setStatus('Загружаем исходник…'); source = (await post('upload', { video: file })).video;
+        if (!file.size || file.size > MAX_VIDEO_BYTES) throw new Error('Выберите непустое видео до 100 МБ (100 000 000 байт)');
+        setStatus('Загружаем исходник… Не закрывайте страницу.'); source = await uploadVideo(file);
       }
       if (!source) throw new Error('Добавьте видео');
       for (let i = 1; i <= count; i++) {
@@ -66,9 +78,14 @@ export default function Clips() {
   return <div className='space-y-5'>
     <h1 className='text-2xl font-bold'>Клипы для Reels</h1>
     <p>Auto Clip выбирает моменты, Video Captioner добавляет русские субтитры. Оригинальная речь сохраняется.</p>
-    <p className='text-sm text-slate-500'>Первая версия: файл до 30 МБ или прямая HTTPS-ссылка на MP4/MOV/WEBM. Ссылки на страницы YouTube и Instagram пока не импортируются. Длительность приблизительная; разные варианты могут пересекаться.</p>
+    <p className='text-sm text-slate-500'>Файл до 100 МБ (100 000 000 байт) или прямая HTTPS-ссылка на MP4/MOV/WEBM. Ссылки на страницы YouTube и Instagram пока не импортируются. Длительность приблизительная; разные варианты могут пересекаться.</p>
     <label className='block'>Ссылка на видео<input className={field} value={url} onChange={e => setUrl(e.target.value)} placeholder='https://example.com/video.mp4' disabled={busy || !!file} /></label>
-    <label className='block'>Или файл<input className={field} type='file' accept='video/mp4,video/quicktime,video/webm' disabled={busy} onChange={e => setFile(e.target.files?.[0] || null)} /></label>
+    <label className='block'>Или файл до 100 МБ<input className={field} type='file' accept='video/mp4,video/quicktime,video/webm' disabled={busy} onChange={e => {
+      const selected = e.target.files?.[0] || null;
+      if (selected && (!selected.size || selected.size > MAX_VIDEO_BYTES)) {
+        setFile(null); e.target.value = ''; setError('Выберите непустое видео до 100 МБ (100 000 000 байт)');
+      } else { setFile(selected); setError(''); }
+    }} /></label>
     <div className='grid gap-3 sm:grid-cols-2'>
       <label>Количество<select className={field} disabled={busy} value={count} onChange={e => setCount(Number(e.target.value))}>{[1,2,3].map(n => <option key={n}>{n}</option>)}</select></label>
       <label>Длительность, секунд<select className={field} disabled={busy} value={duration} onChange={e => setDuration(Number(e.target.value))}>{[30,45,60].map(n => <option key={n}>{n}</option>)}</select></label>
